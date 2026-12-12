@@ -31,7 +31,11 @@ public:
             checkForUpdates();
         };
         updateCard.onDownloadAndInstall = [this] {
-            downloadAndInstallUpdate();
+            if (installedVersion.isNotEmpty()) {
+                restartIntoUpdate();
+            } else {
+                downloadAndInstallUpdate();
+            }
         };
         updateCard.onUseStableUpdates = [this] {
             disableBetaUpdates();
@@ -482,6 +486,7 @@ private:
             juce::String availableVersion;
             bool showCheckButton = true;
             bool showUpdateButton = false;
+            juce::String updateButtonText = "Download and install";
             bool showStableButton = false;
             bool busy = false;
             bool downloading = false;
@@ -497,6 +502,7 @@ private:
 
             checkButton.setVisible (state.showCheckButton);
             updateButton.setVisible (state.showUpdateButton);
+            updateButton.setButtonText(state.updateButtonText);
             stableUpdatesButton.setVisible (state.showStableButton);
 
             checkButton.setEnabled(!state.busy && state.showCheckButton);
@@ -599,6 +605,9 @@ private:
 
     std::optional<osci::VersionInfo> availableVersion;
     juce::File downloadedFile;
+    // The app just installed, which "Restart now" starts, and its version.
+    juce::File restartExecutable;
+    juce::String installedVersion;
 #if JUCE_LINUX
     std::unique_ptr<osci::LinuxUpdateInstallThread> linuxInstallThread;
 #endif
@@ -698,6 +707,16 @@ private:
             : juce::String();
         updateState.showCheckButton = !premiumRequired;
         updateState.showUpdateButton = !premiumRequired && availableVersion.has_value();
+        // Installed while the app runs (Linux): restarting is what's left,
+        // by the button when the app can do it itself.
+        if (installedVersion.isNotEmpty()) {
+            const auto canRestart = restartExecutable != juce::File();
+            const auto what = osci::UpdateRestart::restartWhat(config.productName, canRestart, !juce::JUCEApplicationBase::isStandaloneApp());
+            updateState.availableVersion = what + " to use version " + installedVersion;
+            updateState.showCheckButton = false;
+            updateState.showUpdateButton = canRestart;
+            updateState.updateButtonText = "Restart now";
+        }
         updateState.showStableButton = !premiumRequired && betaEnabled;
         updateState.busy = busy;
         updateState.downloading = updateDownloadInProgress;
@@ -758,6 +777,14 @@ private:
         } else if (status == "expired_offline") {
             state.notice = "Cached license needs refresh. This build remains usable.";
             state.noticeKind = NoticeKind::Warning;
+        }
+    }
+
+    void restartIntoUpdate() {
+        if (!osci::UpdateRestart::restart(restartExecutable)) {
+            restartExecutable = juce::File();
+            setNotice(NoticeTarget::Update, "Couldn't restart", NoticeKind::Error);
+            refreshState();
         }
     }
 
@@ -1140,7 +1167,7 @@ private:
                         }
                     });
                 };
-                request.completion = [safeThis, noticeTarget] (juce::Result result, osci::LinuxInstaller::Report report) {
+                request.completion = [safeThis, noticeTarget, version] (juce::Result result, osci::LinuxInstaller::Report report) {
                     if (safeThis == nullptr) {
                         return;
                     }
@@ -1153,11 +1180,18 @@ private:
                     } else {
                         // Installed: no longer on offer.
                         safeThis->availableVersion.reset();
-                        auto message = juce::String ("Update installed. Restart the app or plugin host to use it.");
-                        if (!report.warnings.isEmpty()) {
-                            message << " " << report.warnings.joinIntoString (" ");
+                        for (const auto& warning : report.warnings) {
+                            juce::Logger::writeToLog("Update: " + warning);
                         }
-                        safeThis->setNotice (noticeTarget, message, NoticeKind::Success);
+                        const auto canRestart = osci::UpdateRestart::available(report.standalonePath);
+                        safeThis->restartExecutable = canRestart ? report.standalonePath : juce::File();
+                        safeThis->installedVersion = version->semver;
+                        if (noticeTarget == NoticeTarget::Update) {
+                            safeThis->setNotice(noticeTarget, "Update installed", NoticeKind::Success);
+                        } else {
+                            const auto detail = osci::UpdateRestart::installedDetail(safeThis->config.productName, version->semver, canRestart, !juce::JUCEApplicationBase::isStandaloneApp());
+                            safeThis->setNotice(noticeTarget, detail, NoticeKind::Success);
+                        }
                     }
                     safeThis->refreshState();
                 };

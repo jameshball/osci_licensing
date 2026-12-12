@@ -4,6 +4,14 @@ namespace osci {
 namespace {
 
 juce::String makeInstallWarningMessage (const juce::Array<DetectedDawProcess>& detectedDaws) {
+    // An app without plugins is never inside a host.
+    if (!UpdateRestart::productHasPlugins()) {
+#if JUCE_LINUX
+        return "Keep this app open until installation finishes.";
+#else
+        return "Save your work before continuing.";
+#endif
+    }
 #if JUCE_LINUX
     juce::String message = "Keep this app or plugin host open until installation finishes. Restart it afterward to use the update.";
 #else
@@ -28,7 +36,7 @@ juce::String makeInstallWarningMessage (const juce::Array<DetectedDawProcess>& d
 void InstallPrompt::showConfirmation (Options options) {
     const auto hasParent = options.parent != nullptr;
     auto safeParent = juce::Component::SafePointer<juce::Component> (options.parent);
-    DawProcessDetector::scanAsync (
+    auto present =
         [hasParent, safeParent, options = std::move (options)] (juce::Array<DetectedDawProcess> detectedDaws) mutable {
             if (hasParent && safeParent == nullptr) {
                 return;
@@ -43,8 +51,9 @@ void InstallPrompt::showConfirmation (Options options) {
                 overlayOptions.message = message;
                 overlayOptions.icon = ErrorOverlay::Icon::Warning;
                 overlayOptions.messageJustification = juce::Justification::centredTop;
-                overlayOptions.preferredPanelSize = detectedDaws.isEmpty() ? juce::Point<int> { 460, 270 }
-                                                                           : juce::Point<int> { 500, 340 };
+                overlayOptions.preferredPanelSize = !UpdateRestart::productHasPlugins() ? juce::Point<int> { 440, 240 }
+                                                    : detectedDaws.isEmpty() ? juce::Point<int> { 460, 270 }
+                                                                             : juce::Point<int> { 500, 340 };
                 overlayOptions.buttons.push_back ({ "Install", [confirmed] {
                     if (*confirmed != nullptr) {
                         (*confirmed)();
@@ -72,7 +81,13 @@ void InstallPrompt::showConfirmation (Options options) {
                         callback();
                     }
                 }));
-        });
+        };
+    // Running hosts matter only to a product whose plugins they may hold.
+    if (UpdateRestart::productHasPlugins()) {
+        DawProcessDetector::scanAsync(std::move(present));
+    } else {
+        present({});
+    }
 }
 
 void InstallPrompt::showError (juce::Component* parent,

@@ -24,7 +24,9 @@ public:
         secondaryButton.setColour (juce::TextButton::buttonColourId, osci::Colours::veryDark().brighter (0.12f));
 
         primaryButton.onClick = [this] {
-            if (mode == Mode::Ready) {
+            if (mode == Mode::RestartReady) {
+                restartIntoUpdate();
+            } else if (mode == Mode::Ready) {
                 installUpdate();
             } else if (mode == Mode::PendingInstallFailed) {
                 retryPendingInstall();
@@ -183,6 +185,8 @@ private:
         Ready,
         Failed,
         InstallSucceeded,
+        // Installed on Linux while the app runs: offers to restart into it.
+        RestartReady,
         PendingInstallFailed,
     };
 
@@ -198,6 +202,8 @@ private:
     std::optional<osci::VersionInfo> availableVersion;
     std::optional<osci::PendingInstallMarker> pendingInstallRetryMarker;
     juce::File downloadedFile;
+    // The app just installed, which "Restart now" starts.
+    juce::File restartExecutable;
 #if JUCE_LINUX
     std::unique_ptr<osci::LinuxUpdateInstallThread> linuxInstallThread;
 #endif
@@ -216,7 +222,7 @@ private:
     }
 
     void checkForUpdate (bool showErrors) {
-        if (busy || mode == Mode::InstallSucceeded || mode == Mode::PendingInstallFailed) {
+        if (busy || mode == Mode::InstallSucceeded || mode == Mode::RestartReady || mode == Mode::PendingInstallFailed) {
             return;
         }
 
@@ -436,7 +442,11 @@ private:
                         return;
                     }
 
-                    auto detail = "Version " + version->semver + " is installed. Restart the app or plugin host to use it.";
+                    if (osci::UpdateRestart::available(report.standalonePath)) {
+                        safeThis->showRestartReady(version->semver, report.standalonePath, report.warnings);
+                        return;
+                    }
+                    auto detail = osci::UpdateRestart::installedDetail(safeThis->config.productName, version->semver, false, !juce::JUCEApplicationBase::isStandaloneApp());
                     if (!report.warnings.isEmpty()) {
                         detail << " " << report.warnings.joinIntoString (" ");
                     }
@@ -464,6 +474,37 @@ private:
 #endif
             }
         });
+    }
+
+    // Installed while the app runs (Linux): the card offers to restart into
+    // it. Housekeeping the install couldn't do is in the line's tooltip.
+    void showRestartReady(const juce::String& version, const juce::File& executable, const juce::StringArray& warnings) {
+        availableVersion.reset();
+        downloadedFile = juce::File();
+        restartExecutable = executable;
+        mode = Mode::RestartReady;
+        progressBar.setVisible(false);
+        titleLabel.setText("Update installed", juce::dontSendNotification);
+        detailLabel.setText(osci::UpdateRestart::installedDetail(config.productName, version, true, false), juce::dontSendNotification);
+        detailLabel.setTooltip(warnings.joinIntoString("\n"));
+        for (const auto& warning : warnings) {
+            juce::Logger::writeToLog("Update: " + warning);
+        }
+        primaryButton.setButtonText("Restart now");
+        secondaryButton.setButtonText("Later");
+        secondaryButton.setVisible(true);
+        primaryButton.setEnabled(true);
+        secondaryButton.setEnabled(true);
+        setVisible(true);
+        refreshParentLayout();
+        repaint();
+    }
+
+    void restartIntoUpdate() {
+        if (!osci::UpdateRestart::restart(restartExecutable)) {
+            detailLabel.setText("Couldn't restart. Quit " + config.productName + " and open it again.", juce::dontSendNotification);
+            primaryButton.setEnabled(false);
+        }
     }
 
     void dismissFor48Hours() {

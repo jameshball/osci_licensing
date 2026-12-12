@@ -587,7 +587,8 @@ juce::Result LinuxInstaller::install (const Request& request, Report& report) co
     }
 
     if (request.progress != nullptr) {
-        request.progress (0.45, "Installing application and plugins...");
+        const auto plugins = !request.manifest.vst3Bundles.isEmpty() || !request.manifest.optionalVst3Bundles.isEmpty();
+        request.progress(0.45, plugins ? "Installing application and plugins..." : "Installing application...");
     }
 
     for (auto& replacement : replacements) {

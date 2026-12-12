@@ -52,6 +52,7 @@
 #include "update/osci_LinuxInstaller.h"
 #include "update/osci_ProductUpdateConfig.h"
 #include "update/osci_UpdateInstaller.h"
+#include "update/osci_UpdateRestart.h"
 #include "update/osci_InstallPrompt.h"
 #include "update/osci_LicenseAndUpdatesComponent.h"
 #include "update/osci_UpdatePromptComponent.h"
